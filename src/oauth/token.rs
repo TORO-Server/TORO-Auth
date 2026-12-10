@@ -17,14 +17,14 @@ use crate::util::{random_hex, sha256_base64url};
 const ACCESS_TOKEN_LIFETIME: i64 = 30 * 86400;
 const REFRESH_TOKEN_LIFETIME: i64 = 180 * 86400;
 
-fn respond(ctx: &Ctx, data: &Value, status: u16) -> Response {
+pub(super) fn respond(ctx: &Ctx, data: &Value, status: u16) -> Response {
     let mut res = http::json(ctx, data, status);
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
 }
 
-fn oauth_error(ctx: &Ctx, error: &str, description: &str) -> Response {
+pub(super) fn oauth_error(ctx: &Ctx, error: &str, description: &str) -> Response {
     respond(
         ctx,
         &json!({ "error": error, "error_description": description }),
@@ -53,7 +53,7 @@ fn parse_params(ctx: &Ctx) -> Result<Vec<(String, String)>, ()> {
     Ok(form_urlencoded::parse(&ctx.body).into_owned().collect())
 }
 
-fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(super) fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
     params
         .iter()
         .find(|(k, _)| k == name)
@@ -71,10 +71,11 @@ pub fn handle(app: &App, ctx: &Ctx) -> Response {
     match param(&params, "grant_type") {
         Some("refresh_token") => refresh(app, ctx, &params),
         Some("authorization_code") => exchange_code(app, ctx, &params),
+        Some("client_credentials") => super::service_client::handle(app, ctx, &params),
         _ => oauth_error(
             ctx,
             "unsupported_grant_type",
-            "Only authorization_code and refresh_token are supported",
+            "Only authorization_code, refresh_token and client_credentials are supported",
         ),
     }
 }

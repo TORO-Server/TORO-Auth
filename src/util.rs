@@ -25,6 +25,14 @@ pub fn write_private_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
     std::fs::rename(&tmp, path)
 }
 
+/// 長さと中身の違いが、時間の差に出ない比べ方 (長さの違いは先に分かってよい。比べるのは固定長の値)
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
 pub fn sha256_base64url(input: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(input))
 }

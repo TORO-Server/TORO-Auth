@@ -151,6 +151,7 @@ pub async fn start_with(customize: impl FnOnce(&mut Config)) -> TestServer {
         legacy_secret: None,
         legacy_verify_until: None,
         introspect_secret: None,
+        service_clients: Vec::new(),
         discord_client_id: "client".into(),
         discord_client_secret: "secret".into(),
         discord_redirect_uri: format!("{base}/callback"),

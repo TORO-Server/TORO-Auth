@@ -6,6 +6,7 @@
 //! - `client`: クライアントの見分け方と、戻り先の検査
 //! - `grants`: 連携の、最後に使った時刻の記録 (使っている間は続き、一定期間使わないと無効になる)
 //! - `pages`: 同意画面などの HTML
+//! - `service_client`: client_credentials グラント (設定に載せた機密クライアントの、読み取り専用トークン)
 //! - `token`: トークンエンドポイント
 //! - `userinfo`: OIDC UserInfo
 
@@ -15,6 +16,7 @@ pub mod grants;
 pub mod metadata;
 pub mod pages;
 pub mod register;
+pub mod service_client;
 pub mod token;
 pub mod userinfo;
 
