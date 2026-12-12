@@ -25,6 +25,12 @@ pub fn handle(app: &App, ctx: &Ctx) -> Response {
         return http::respond(401, headers, http::JSON_UTF8, body.to_string());
     };
 
+    // クライアント自身のトークンには、Discord の利用者の情報 (アイコン、メール) は無い
+    if crate::oauth::service_client::is_service_token(&claims) {
+        let data = json!({ "sub": sub, "name": sub, "preferred_username": sub });
+        return http::pretty_json(headers, &data, 200);
+    }
+
     let username = claims
         .get("username")
         .and_then(Value::as_str)

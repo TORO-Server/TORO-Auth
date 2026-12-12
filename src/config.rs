@@ -25,6 +25,9 @@ pub struct Config {
     /// 無いときは、これまでどおり内側のネットワークの到達だけを信じる (呼び出し側へ秘密を渡してから設定する)
     pub introspect_secret: Option<String>,
 
+    /// client_credentials を許す機密クライアント (`OAUTH_SERVICE_CLIENTS`。秘密はハッシュだけ)。無ければ、このグラントは誰にも通らない
+    pub service_clients: Vec<crate::oauth::service_client::ServiceClient>,
+
     pub discord_client_id: String,
     pub discord_client_secret: String,
     pub discord_redirect_uri: String,
@@ -128,6 +131,10 @@ impl Config {
             ));
         }
 
+        let service_clients = crate::oauth::service_client::parse_clients(
+            &optional("OAUTH_SERVICE_CLIENTS").unwrap_or_default(),
+        )?;
+
         let issuer = trimmed("PUBLIC_AUTH_URL", "https://auth.torosaba.net");
         Ok(Self {
             port: or_default("PORT", "8080")
@@ -148,6 +155,7 @@ impl Config {
             legacy_secret,
             legacy_verify_until,
             introspect_secret,
+            service_clients,
             discord_client_id,
             discord_client_secret,
             discord_guild_id,

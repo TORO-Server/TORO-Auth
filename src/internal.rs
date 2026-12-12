@@ -21,6 +21,7 @@ use crate::auth::discord::{self, LiveRoles};
 use crate::auth::session;
 use crate::http;
 use crate::reject_log::{self, Reason};
+use crate::util::constant_time_eq;
 
 /// 呼び出し側の共有秘密を入れるヘッダー
 const INTROSPECT_HEADER: &str = "x-toro-token";
@@ -64,14 +65,6 @@ fn caller_is_trusted(app: &App, headers: &HeaderMap) -> bool {
         .is_some_and(|given| constant_time_eq(given.as_bytes(), expected.as_bytes()))
 }
 
-/// 長さと中身の違いが、時間の差に出ない比べ方 (長さの違いは先に分かってよい。秘密の長さは固定の既知の値)
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
-}
-
 fn reply(status: u16, body: &Value) -> Response {
     http::respond(
         status,
@@ -100,6 +93,13 @@ async fn introspect(app: &App, body: &[u8]) -> Response {
     };
     let user_id = session.id().to_string();
     let mut claims = session.claims;
+    // client_credentials のトークンの主体はクライアント自身。Discord の利用者ではないので、ロールは尋ねず、権限は無し (読み取りだけ) にする
+    if crate::oauth::service_client::is_service_token(&claims) {
+        claims.insert("roles".into(), json!([]));
+        claims.insert("can_edit".into(), json!(false));
+        claims.insert("roles_source".into(), json!("client"));
+        return reply(200, &json!({ "active": true, "claims": claims }));
+    }
     let required_role = app.cfg.discord_required_role_id.as_deref();
     let source = match discord::live_roles(app, &user_id).await {
         LiveRoles::Live(roles) => {

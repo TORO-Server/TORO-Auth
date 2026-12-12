@@ -166,6 +166,17 @@ fn judge(app: &App, kind: &str, claims: &Claims) -> Result<(), Reason> {
                 && !claims.contains_key("purpose");
             if !is_access {
                 Err(Reason::Other)
+            } else if crate::oauth::service_client::is_service_token(claims) {
+                // 利用者の連携ではなく、クライアント自身のトークン: 設定に載っている間だけ通す
+                let registered = claims
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| crate::oauth::service_client::is_registered(app, id));
+                if registered {
+                    Ok(())
+                } else {
+                    Err(Reason::Revoked)
+                }
             } else if !grant_is_active(app, claims) {
                 Err(Reason::Revoked)
             } else {
