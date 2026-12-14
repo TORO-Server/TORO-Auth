@@ -49,9 +49,10 @@ theorem connector_ok_iff (admins : List String) (c : Claims) :
   | absent => cases l <;> cases r <;> simp [scopeReadable, scopeAdmin]
   | other => cases l <;> cases r <;> simp [scopeReadable, scopeAdmin]
   | str s =>
-    simp only [scopeReadable, scopeAdmin]
-    generalize hasWord "mcp" s = m
-    cases m <;> cases l <;> cases r <;> simp
+    by_cases hm : hasWord "mcp" s = true
+    · cases l <;> cases r <;> simp [scopeReadable, scopeAdmin, hm]
+    · have hm' : hasWord "mcp" s = false := by simpa using hm
+      cases l <;> cases r <;> simp [scopeReadable, scopeAdmin, hm']
 
 /-- live 必須のコネクタが通すなら、ロールは live -/
 theorem connector_ok_imp_live (admins : List String) (c : Claims)
