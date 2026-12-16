@@ -46,6 +46,8 @@ fn parse_grants(bytes: &[u8]) -> Result<Grants, serde_json::Error> {
 struct Inner {
     grants: Grants,
     last_saved: i64,
+    /// 記録の変更 (再利用による無効化) を保存できていない。次の確認で、間隔を待たずに書き出す
+    dirty: bool,
 }
 
 /// リフレッシュトークンの世代照合の結果
@@ -85,6 +87,7 @@ impl GrantStore {
             inner: Mutex::new(Inner {
                 grants,
                 last_saved: 0,
+                dirty: false,
             }),
         }
     }
@@ -121,6 +124,7 @@ impl GrantStore {
         self.save(&next)?;
         inner.grants = next;
         inner.last_saved = now;
+        inner.dirty = false;
         Ok(gid)
     }
 
@@ -158,8 +162,17 @@ impl GrantStore {
         };
         if reuse {
             inner.grants.remove(gid);
-            if let Err(e) = self.save(&inner.grants) {
-                eprintln!("{}: {e}", self.path.display());
+            match self.save(&inner.grants) {
+                Ok(()) => {
+                    inner.last_saved = now;
+                    inner.dirty = false;
+                }
+                Err(e) => {
+                    // 無効化はメモリ上では済んでいる。ファイルに残ったままだと再起動で連携が戻るので、
+                    // 次にトークンを確かめるとき (touch) に、間隔を待たずに書き出し直す
+                    eprintln!("{}: {e}", self.path.display());
+                    inner.dirty = true;
+                }
             }
             return RefreshRotation::ReuseDetected;
         }
@@ -174,6 +187,7 @@ impl GrantStore {
         }
         inner.grants = next;
         inner.last_saved = now;
+        inner.dirty = false;
         RefreshRotation::Advanced(next_jti)
     }
 
@@ -192,12 +206,15 @@ impl GrantStore {
             return false;
         }
         *last_used = (*last_used).max(now);
-        if now - inner.last_saved >= SAVE_EVERY {
+        if inner.dirty || now - inner.last_saved >= SAVE_EVERY {
             inner
                 .grants
                 .retain(|_, (_, _, last_used, _)| now - *last_used <= idle);
             match self.save(&inner.grants) {
-                Ok(()) => inner.last_saved = now,
+                Ok(()) => {
+                    inner.last_saved = now;
+                    inner.dirty = false;
+                }
                 Err(e) => eprintln!("{}: {e}", self.path.display()),
             }
         }
@@ -440,6 +457,40 @@ mod tests {
             RefreshRotation::ReuseDetected
         ));
         assert_ne!(next, "gen0");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_revocation_that_failed_to_save_is_written_on_the_next_check() {
+        let dir = temp_dir("grants-revoke-retry");
+        let store = GrantStore::load(dir.to_str().unwrap());
+        let stolen = store.create_with_refresh_jti("1", IDLE, 0, "gen0").unwrap();
+        let other = store.create("2", IDLE, 0).unwrap();
+        let next = match store.rotate_refresh(&stolen, "1", Some("gen0"), IDLE, 10) {
+            RefreshRotation::Advanced(next) => next,
+            _ => panic!("the current generation must be accepted"),
+        };
+
+        // 再利用を検知したときに保存できなくても、メモリ上では無効になる
+        let saved = std::fs::read(dir.join(FILE_NAME)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(
+            store.rotate_refresh(&stolen, "1", Some("gen0"), IDLE, 20),
+            RefreshRotation::ReuseDetected
+        ));
+
+        // 保存先が戻ったら、次の確認で (書き出しの間隔を待たずに) 無効化を書き出す
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE_NAME), saved).unwrap();
+        assert!(store.touch(&other, "2", IDLE, 30));
+
+        // 再起動しても、無効にした連携は戻らない
+        let restarted = GrantStore::load(dir.to_str().unwrap());
+        assert!(matches!(
+            restarted.rotate_refresh(&stolen, "1", Some(&next), IDLE, 40),
+            RefreshRotation::Invalid
+        ));
+        assert!(restarted.touch(&other, "2", IDLE, 40));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
