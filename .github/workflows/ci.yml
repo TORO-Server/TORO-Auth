@@ -38,8 +38,34 @@ jobs:
           tool: cargo-audit@0.22.2
       - run: cargo audit
 
+  # 認可判定の仕様 (spec/authz、Lean)。証明を検査し、仕様から作ったベクタが tests/vectors/authz-shared.json と同じかを確かめる
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # elan (Lean のバージョン管理) v4.5.0。ハッシュは GitHub のリリースに載っている値
+      - name: elan
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/elan.tar.gz" https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # Lean は spec/authz/lean-toolchain のバージョン。証明が通らなければ、ここで失敗する
+      - run: lake build
+        working-directory: spec/authz
+
+      - run: lake exe vectors "$RUNNER_TEMP/authz-shared.json"
+        working-directory: spec/authz
+
+      - name: ベクタが仕様と同じか
+        run: python3 scripts/check-authz-vectors.py "$RUNNER_TEMP/authz-shared.json" tests/vectors/authz-shared.json
+
   image:
-    needs: test
+    needs: [test, spec]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

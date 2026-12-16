@@ -1,0 +1,9 @@
+name = "authz"
+defaultTargets = ["Authz", "vectors"]
+
+[[lean_lib]]
+name = "Authz"
+
+[[lean_exe]]
+name = "vectors"
+root = "Main"
