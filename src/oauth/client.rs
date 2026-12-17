@@ -144,6 +144,25 @@ pub fn may_omit_pkce(redirect_uri: &str) -> bool {
     })
 }
 
+/// 管理用のツール (scope `mcp`) を任せてよい戻り先か。
+/// 知っているクライアント (Claude、ChatGPT、Gemini) と、利用者の手元に戻るもの
+/// (ループバックの http、デスクトップアプリの独自スキーム) だけを通す。
+/// 任意の https の戻り先に `mcp` を許すと、Admin 以上の人が同意画面で承認しただけで、
+/// 荒らし対策の操作と Discord ボットの操作が第三者のサーバーへ渡る (同意フィッシング)
+pub fn may_receive_admin_tools(redirect_uri: &str) -> bool {
+    if known_client(redirect_uri).is_some() {
+        return true;
+    }
+    let Ok(url) = Url::parse(redirect_uri) else {
+        return false;
+    };
+    match url.scheme() {
+        "https" => false,
+        "http" => url.host_str().is_some_and(is_loopback_host),
+        _ => is_valid_redirect_uri(redirect_uri),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +330,31 @@ mod tests {
             "not a url",
         ] {
             assert!(!may_omit_pkce(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn only_known_or_local_clients_may_receive_admin_tools() {
+        for allowed in [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://chatgpt.com/connector_platform_oauth_redirect",
+            "https://oauth-redirect.googleusercontent.com/r/x",
+            "http://localhost:6274/callback",
+            "http://127.0.0.1:33418/",
+            "cursor://anysphere.cursor-retrieval/oauth/callback",
+        ] {
+            assert!(may_receive_admin_tools(allowed), "{allowed}");
+        }
+        for denied in [
+            "https://evil.example/cb",
+            "https://claude.ai.evil.example/cb",
+            "https://claude.ai:8443/cb",
+            "http://evil.example/cb",
+            "https://sites.google.com/view/x",
+            "javascript:alert(1)",
+            "not a url",
+        ] {
+            assert!(!may_receive_admin_tools(denied), "{denied}");
         }
     }
 }
