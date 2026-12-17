@@ -208,6 +208,19 @@ pub fn handle(app: &App, ctx: &Ctx) -> Response {
             400,
         );
     }
+    if ctx
+        .q("scope")
+        .is_some_and(session::scope_allows_admin_tools)
+        && !client::may_receive_admin_tools(redirect_uri)
+    {
+        return http::html(
+            pages::invalid_request(
+                &app.cfg,
+                "Scope \"mcp\" is only available to known clients and local apps",
+            ),
+            400,
+        );
+    }
     if let Some(problem) = pkce_problem(ctx, redirect_uri) {
         return http::html(pages::invalid_request(&app.cfg, problem), 400);
     }

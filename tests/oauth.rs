@@ -258,7 +258,8 @@ async fn links_without_a_signed_consent_never_issue_a_code() {
         let res = server
             .get_with_cookie(&authorize_path("https://evil.example/cb", extra), &cookie)
             .await;
-        assert_eq!(res.status(), 200, "{extra}");
+        // 知らない戻り先への mcp は同意画面の前に断る (400)。どちらでもコードは出ない
+        assert_eq!(res.status(), 400, "{extra}");
         assert!(res.headers().get(header::LOCATION).is_none(), "{extra}");
     }
 }
@@ -298,7 +299,8 @@ async fn consent_is_bound_to_the_request_and_the_user() {
         "https://evil.example/cb"
     );
     let res = server.get_with_cookie(&tampered, &cookie).await;
-    assert_eq!(res.status(), 200);
+    // 知らない戻り先への mcp は同意画面の前に断る (400)
+    assert_eq!(res.status(), 400);
     assert!(res.headers().get(header::LOCATION).is_none());
 
     // 他の人のセッションでは無効
@@ -882,4 +884,26 @@ async fn a_lost_grant_record_invalidates_the_tokens() {
         &key(Kind::Access),
     );
     assert!(server.introspect(&token).await.is_none());
+}
+
+#[tokio::test]
+async fn admin_scope_is_refused_for_unknown_https_clients() {
+    let server = start().await;
+    let cookie = server.login("member").await;
+    // scope=mcp (authorize_path の既定) を知らない https の戻り先へは出さない
+    let res = server
+        .get_with_cookie(&authorize_path("https://evil.example/cb", ""), &cookie)
+        .await;
+    assert_eq!(res.status(), 400);
+    assert!(res.headers().get(header::LOCATION).is_none());
+    // 読むだけの scope なら、知らない戻り先でも今までどおり同意画面を出す
+    let read_only =
+        authorize_path("https://evil.example/cb", "").replace("scope=mcp", "scope=read");
+    let res = server.get_with_cookie(&read_only, &cookie).await;
+    assert_eq!(res.status(), 200);
+    // 手元のアプリ (ループバック) には mcp を出せる
+    let res = server
+        .get_with_cookie(&authorize_path("http://127.0.0.1:33418/cb", ""), &cookie)
+        .await;
+    assert_eq!(res.status(), 200);
 }

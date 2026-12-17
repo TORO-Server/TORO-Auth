@@ -313,7 +313,11 @@ async fn consent_page_shows_the_requested_scope() {
     assert!(!page.contains("Wiki の編集と保存"));
     assert!(!page.contains("{{"));
 
-    let path = format!("{}&scope=mcp", authorize_path("https://a.example/cb", "x"));
+    // mcp は既知のクライアントとローカルのアプリにだけ出すので、ループバックで確かめる
+    let path = format!(
+        "{}&scope=mcp",
+        authorize_path("http://127.0.0.1:33418/cb", "x")
+    );
     let page = server.get(&path).await.text().await.unwrap();
     assert!(page.contains("Wiki の編集と保存"));
 }
@@ -323,7 +327,8 @@ async fn consent_page_says_what_admins_also_grant() {
     let server = start().await;
     const ADMIN_LINE: &str = "Admin 以上のロールの人だけ: 荒らし対策の操作";
     let page_for = |scope: Option<&str>| {
-        let mut path = authorize_path("https://a.example/cb", "x");
+        // mcp は既知のクライアントとローカルのアプリにだけ出すので、ループバックで確かめる
+        let mut path = authorize_path("http://127.0.0.1:33418/cb", "x");
         if let Some(scope) = scope {
             path.push_str(&format!("&scope={}", encode_uri_component(scope)));
         }
