@@ -104,7 +104,35 @@ async fn non_members_are_refused() {
             .iter()
             .all(|c| !c.starts_with("__Host-toro_session"))
     );
-    assert!(res.text().await.unwrap().contains("ギルド未所属"));
+    let body = res.text().await.unwrap();
+    assert!(body.contains("ギルド未所属"));
+    assert!(body.contains(r#"<li><a href="https://wiki.torosaba.net/">戻る</a></li>"#));
+    assert!(!body.contains("Discord サーバーに参加する"));
+    assert!(!body.contains("href=\"\""));
+    assert!(!body.contains("{{"));
+}
+
+#[tokio::test]
+async fn non_members_see_configured_discord_invite_url() {
+    let server = start_with(|cfg| {
+        cfg.discord_invite_url = Some("https://discord.example/invite-abc".into())
+    })
+    .await;
+    let start = server.get("/login").await;
+    let state = encode_uri_component(&query_param(&location(&start), "state").unwrap());
+    let nonce = cookie_pair(&set_cookies(&start), "__Host-toro_login_nonce").unwrap();
+
+    let res = server
+        .get_with_cookie(&format!("/callback?code=outsider&state={state}"), &nonce)
+        .await;
+    assert_eq!(res.status(), 403);
+    let body = res.text().await.unwrap();
+    assert!(body.contains("ギルド未所属"));
+    assert!(body.contains(
+        r#"<li><a href="https://discord.example/invite-abc">Discord サーバーに参加する</a></li>"#
+    ));
+    assert!(body.contains(r#"<li><a href="https://wiki.torosaba.net/">戻る</a></li>"#));
+    assert!(!body.contains("{{"));
 }
 
 #[tokio::test]

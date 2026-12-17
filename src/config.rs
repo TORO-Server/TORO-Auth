@@ -34,6 +34,7 @@ pub struct Config {
     pub discord_guild_id: String,
     pub discord_required_role_id: Option<String>,
     pub discord_bot_token: Option<String>,
+    pub discord_invite_url: Option<String>,
     pub discord_api: String,
 
     /// 再起動しても残す記録の置き場所 (90 日トークンの世代、OAuth の連携)
@@ -54,6 +55,19 @@ fn or_default(name: &str, default: &str) -> String {
 
 fn trimmed(name: &str, default: &str) -> String {
     or_default(name, default).trim_end_matches('/').to_string()
+}
+
+fn parse_discord_invite_url(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let valid = url::Url::parse(value).is_ok_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()
+    });
+    if !valid {
+        return Err("DISCORD_INVITE_URL must be an http(s) URL".to_string());
+    }
+    Ok(Some(value.to_string()))
 }
 
 /// 旧鍵での検証を受け付けてよい最長の期間 (秒)。これより先の期限は設定できない
@@ -135,6 +149,9 @@ impl Config {
             &optional("OAUTH_SERVICE_CLIENTS").unwrap_or_default(),
         )?;
 
+        let discord_invite_url =
+            parse_discord_invite_url(optional("DISCORD_INVITE_URL").as_deref())?;
+
         let issuer = trimmed("PUBLIC_AUTH_URL", "https://auth.torosaba.net");
         Ok(Self {
             port: or_default("PORT", "8080")
@@ -161,6 +178,7 @@ impl Config {
             discord_guild_id,
             discord_required_role_id: optional("DISCORD_REQUIRED_ROLE_ID"),
             discord_bot_token: optional("DISCORD_BOT_TOKEN"),
+            discord_invite_url,
             discord_api: trimmed("DISCORD_API", "https://discord.com/api/v10"),
             state_dir: or_default("STATE_DIR", "/data"),
             oauth_idle_seconds: or_default("OAUTH_IDLE_DAYS", "30")
@@ -171,5 +189,24 @@ impl Config {
                 * 86400,
             body_read_timeout_secs: 30,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_discord_invite_url;
+
+    #[test]
+    fn discord_invite_url_validation() {
+        assert_eq!(parse_discord_invite_url(None).unwrap(), None);
+        assert_eq!(parse_discord_invite_url(Some("")).unwrap(), None);
+        assert_eq!(parse_discord_invite_url(Some("   ")).unwrap(), None);
+        assert_eq!(
+            parse_discord_invite_url(Some("  https://discord.example/invite  ")).unwrap(),
+            Some("https://discord.example/invite".to_string())
+        );
+        assert!(parse_discord_invite_url(Some("javascript:alert(1)")).is_err());
+        assert!(parse_discord_invite_url(Some("https://")).is_err());
+        assert!(parse_discord_invite_url(Some("not-a-url")).is_err());
     }
 }

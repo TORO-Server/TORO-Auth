@@ -9,7 +9,7 @@ use super::{discord, session};
 use crate::App;
 use crate::http::{self, Ctx};
 use crate::jwt::{self, Kind};
-use crate::template::render;
+use crate::template::{insert_block, render};
 use crate::util::{encode_uri_component, is_loopback_host, is_toro_host, random_hex};
 
 const DEFAULT_RETURN: &str = "https://wiki.torosaba.net/";
@@ -76,6 +76,21 @@ fn verify_state(app: &App, ctx: &Ctx) -> Option<String> {
         .and_then(safe_return_url)
 }
 
+/// ギルド未所属の案内画面を描画する。招待 URL が未設定なら参加リンクを省く
+fn not_member_page(invite_url: Option<&str>, return_to: &str) -> String {
+    let invite = invite_url.map_or_else(String::new, |url| {
+        render(
+            include_str!("../../assets/auth/not_member_invite.html"),
+            &[("DISCORD_INVITE_URL", url)],
+        )
+    });
+    let page = render(
+        include_str!("../../assets/auth/not_member.html"),
+        &[("RETURN_URL", return_to)],
+    );
+    insert_block(&page, "DISCORD_INVITE", &invite)
+}
+
 pub async fn callback(app: &App, ctx: &Ctx) -> Result<Response, String> {
     let Some(return_to) = verify_state(app, ctx) else {
         return Ok(http::error(
@@ -110,10 +125,7 @@ pub async fn callback(app: &App, ctx: &Ctx) -> Result<Response, String> {
 
     let membership = discord::membership(app, &user.id, &access_token).await;
     if !membership.is_member {
-        let page = render(
-            include_str!("../../assets/auth/not_member.html"),
-            &[("RETURN_URL", &return_to)],
-        );
+        let page = not_member_page(app.cfg.discord_invite_url.as_deref(), &return_to);
         return Ok(http::html(page, 403));
     }
     let can_edit = discord::roles_allow_edit(
@@ -160,5 +172,29 @@ mod tests {
             None
         );
         assert_eq!(safe_return_url("https://torosaba.net.evil.example/"), None);
+    }
+
+    #[test]
+    fn not_member_page_injects_and_omits_invite_url() {
+        let with_invite = crate::template::with_asset_version(&not_member_page(
+            Some("https://discord.example/invite?a=1&b=\"2\""),
+            "https://wiki.torosaba.net/",
+        ));
+        assert!(with_invite.contains(
+            r#"<li><a href="https://discord.example/invite?a=1&amp;b=&quot;2&quot;">Discord サーバーに参加する</a></li>"#
+        ));
+        assert!(with_invite.contains(r#"<li><a href="https://wiki.torosaba.net/">戻る</a></li>"#));
+        assert!(!with_invite.contains("{{"));
+
+        let without_invite = crate::template::with_asset_version(&not_member_page(
+            None,
+            "https://wiki.torosaba.net/",
+        ));
+        assert!(!without_invite.contains("Discord サーバーに参加する"));
+        assert!(!without_invite.contains("href=\"\""));
+        assert!(
+            without_invite.contains(r#"<li><a href="https://wiki.torosaba.net/">戻る</a></li>"#)
+        );
+        assert!(!without_invite.contains("{{"));
     }
 }
