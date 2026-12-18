@@ -10,6 +10,9 @@
 //! クライアント IP は toro-edge が設定する `X-Toro-Client-Ip` から読む。Caddy が
 //! 客の書いた値を除去し、`Cf-Connecting-Ip` へ接続元の IP を入れるため、この値は
 //! 信頼できる。ヘッダーが無い場合（直接のコンソール経路）は 1 つの共有キーで数える。
+//! IPv6 は上位 64 ビット（/64）ごとに数える。1 つの回線には /64 以上が割り当てられる
+//! ため、末尾を変えるだけで制限を逃れられないようにする。IPv4 を埋め込んだ IPv6
+//! （`::ffff:a.b.c.d`）は IPv4 として数える。
 //! Cloudflare の規則も直接の迂回路には適用されなかったため、この扱いは整合する。
 //!
 //! 制限超過への応答は 429 Too Many Requests と `Retry-After: 10` である。
@@ -17,7 +20,7 @@
 //! 10 秒後に復帰したため、応答は同一である。
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -45,7 +48,7 @@ pub fn is_limited_path(path: &str) -> bool {
 /// 要求元の識別子。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ClientKey {
-    /// ヘッダーから読んだクライアント IP。
+    /// ヘッダーから読んだクライアント IP。IPv6 は /64 に丸めてある。
     Ip(IpAddr),
     /// ヘッダーが無い直接接続。すべて 1 つの共有キーで数える。
     Direct,
@@ -62,8 +65,22 @@ pub fn client_key(headers: &HeaderMap) -> ClientKey {
     // 複数値の場合は先頭だけを見る。
     let first = text.split(',').next().unwrap_or("").trim();
     match first.parse::<IpAddr>() {
-        Ok(ip) => ClientKey::Ip(ip),
+        Ok(ip) => ClientKey::Ip(normalize(ip)),
         Err(_) => ClientKey::Direct,
+    }
+}
+
+/// 数える単位に丸める。IPv4 はそのまま、IPv6 は /64、IPv4 を埋め込んだ IPv6 は IPv4 にする。
+fn normalize(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return IpAddr::V4(v4);
+            }
+            let prefix = u128::from(v6) & !((1u128 << 64) - 1);
+            IpAddr::V6(Ipv6Addr::from(prefix))
+        }
     }
 }
 
@@ -199,8 +216,9 @@ mod tests {
         headers.insert(CLIENT_IP_HEADER, "203.0.113.7".parse().unwrap());
         assert_eq!(client_key(&headers), key("203.0.113.7"));
 
+        // IPv6 は /64 に丸める。
         headers.insert(CLIENT_IP_HEADER, "2001:db8::1".parse().unwrap());
-        assert_eq!(client_key(&headers), key("2001:db8::1"));
+        assert_eq!(client_key(&headers), key("2001:db8::"));
 
         // 複数値の場合は先頭だけを見る。
         headers.insert(
@@ -216,6 +234,30 @@ mod tests {
         // ヘッダーが無い場合も直接接続として扱う。
         let empty = HeaderMap::new();
         assert_eq!(client_key(&empty), ClientKey::Direct);
+    }
+
+    #[test]
+    fn ipv6_in_the_same_64_shares_one_count() {
+        let limit = limiter();
+        let now = Instant::now();
+        let mut headers = HeaderMap::new();
+        for i in 0..MAX_REQUESTS {
+            let ip = format!("2001:db8:1:2:{:x}::{:x}", i, i + 1);
+            headers.insert(CLIENT_IP_HEADER, ip.parse().unwrap());
+            assert!(limit.allow_at(&client_key(&headers), now));
+        }
+        headers.insert(CLIENT_IP_HEADER, "2001:db8:1:2:ffff::9".parse().unwrap());
+        assert!(!limit.allow_at(&client_key(&headers), now));
+        // 隣の /64 は別に数える。
+        headers.insert(CLIENT_IP_HEADER, "2001:db8:1:3::1".parse().unwrap());
+        assert!(limit.allow_at(&client_key(&headers), now));
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_counts_as_ipv4() {
+        let mut headers = HeaderMap::new();
+        headers.insert(CLIENT_IP_HEADER, "::ffff:203.0.113.7".parse().unwrap());
+        assert_eq!(client_key(&headers), key("203.0.113.7"));
     }
 
     #[test]
